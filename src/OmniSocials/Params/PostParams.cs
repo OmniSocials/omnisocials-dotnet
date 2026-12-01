@@ -389,6 +389,33 @@ public class PostUpdateParams
     [JsonPropertyName("type")]
     public string? Type { get; set; }
 
+    /// <summary>
+    /// Link card (LinkedIn / Facebook text posts), as on create. An http(s) URL sets it: the
+    /// same URL as stored keeps the stored title, description and thumbnail; another URL starts
+    /// a new card with only this request's link fields. An empty string removes the card (the
+    /// API reads <c>""</c> like <c>null</c>); null leaves it untouched.
+    /// </summary>
+    [JsonPropertyName("link_url")]
+    public string? LinkUrl { get; set; }
+
+    /// <summary>
+    /// Title of the link card: a string sets it, an empty string clears it, null leaves it.
+    /// Without <see cref="LinkUrl"/> it changes the stored card (a post without a card answers 400).
+    /// </summary>
+    [JsonPropertyName("link_title")]
+    public string? LinkTitle { get; set; }
+
+    /// <summary>Description of the link card; same rules as <see cref="LinkTitle"/>.</summary>
+    [JsonPropertyName("link_description")]
+    public string? LinkDescription { get; set; }
+
+    /// <summary>
+    /// Thumbnail of the link card; same rules as <see cref="LinkTitle"/>. Must be http(s):
+    /// unlike create, which drops a bad thumbnail, an update answers 400.
+    /// </summary>
+    [JsonPropertyName("link_thumbnail_url")]
+    public string? LinkThumbnailUrl { get; set; }
+
     [JsonPropertyName("location_id")]
     public string? LocationId { get; set; }
 

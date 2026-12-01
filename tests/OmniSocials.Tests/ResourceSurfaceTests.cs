@@ -24,7 +24,7 @@ public class ResourceSurfaceTests
     [InlineData(typeof(CreditsResource), "GetAsync")]
     [InlineData(typeof(LocationsResource), "SearchAsync,ValidateAsync")]
     [InlineData(typeof(PinterestResource), "ListProductsAsync,ValidateProductAsync")]
-    [InlineData(typeof(AutomationsResource), "ListAsync,GetAsync,CreateAsync,UpdateAsync,DeleteAsync,ListEventsAsync")]
+    [InlineData(typeof(AutomationsResource), "ListAsync,GetAsync,CreateAsync,UpdateAsync,DeleteAsync,ListEventsAsync,ResultsAsync,EventStoryAsync")]
     [InlineData(typeof(AdsResource),
         "ListAccountsAsync,CapabilitiesAsync,ListAsync,GetAsync,BoostAsync,BoostMultiAsync,UpdateAsync,ActivateAsync,ActivateMultiAsync,PauseAsync,ResumeAsync,DeleteAsync,OverviewAsync,SuggestionsAsync,ResearchKeywordsAsync,KeywordMetricsAsync")]
     [InlineData(typeof(AdDraftsResource), "DefaultsAsync,CreateAsync,GetAsync,UpdateAsync,DeleteAsync,AttachAccountAsync,LaunchAsync")]

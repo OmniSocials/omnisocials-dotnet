@@ -98,6 +98,49 @@ public class SerializationTests
     }
 
     [Fact]
+    public async Task Update_sends_the_link_card_fields()
+    {
+        var handler = new StubHttpMessageHandler();
+        handler.Enqueue(HttpStatusCode.OK, "{\"data\":{\"id\":\"1\",\"status\":\"scheduled\"}}");
+        handler.Enqueue(HttpStatusCode.OK, "{\"data\":{\"id\":\"1\",\"status\":\"scheduled\"}}");
+        using var client = CreateClient(handler);
+
+        await client.Posts.UpdateAsync("1", new PostUpdateParams
+        {
+            LinkUrl = "https://example.com/blog/new-feature",
+            LinkTitle = "New feature",
+        });
+        // An empty string removes the card (the API reads it like null).
+        await client.Posts.UpdateAsync("1", new PostUpdateParams { LinkUrl = "" });
+
+        var body = Parse(handler.RequestBodies[0]!);
+        Assert.Equal("https://example.com/blog/new-feature", body.GetProperty("link_url").GetString());
+        Assert.Equal("New feature", body.GetProperty("link_title").GetString());
+        Assert.False(body.TryGetProperty("link_description", out _));
+        Assert.False(body.TryGetProperty("link_thumbnail_url", out _));
+
+        var remove = Parse(handler.RequestBodies[1]!);
+        Assert.Equal("", remove.GetProperty("link_url").GetString());
+    }
+
+    [Fact]
+    public async Task Ignored_fields_warning_lists_the_fields()
+    {
+        var handler = new StubHttpMessageHandler();
+        handler.Enqueue(HttpStatusCode.OK, "{\"data\":{\"id\":\"1\",\"status\":\"draft\"},\"warnings\":[{\"code\":\"ignored_fields\",\"fields\":[\"platforms\"],\"message\":\"This endpoint does not read this field, so it was ignored: platforms.\"}]}");
+        using var client = CreateClient(handler);
+
+        var result = await client.Posts.CreateAsync(new PostCreateParams { Content = "Hi", Channels = new[] { "linkedin" } });
+
+        // A top-level body field the endpoint does not read comes back as an
+        // ignored_fields warning naming it in fields.
+        var warning = result!.Value.GetProperty("warnings")[0];
+        Assert.Equal("ignored_fields", warning.GetProperty("code").GetString());
+        Assert.Equal(1, warning.GetProperty("fields").GetArrayLength());
+        Assert.Equal("platforms", warning.GetProperty("fields")[0].GetString());
+    }
+
+    [Fact]
     public async Task Snake_case_property_names_are_used_on_the_wire()
     {
         var handler = new StubHttpMessageHandler();

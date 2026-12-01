@@ -18,7 +18,7 @@ namespace OmniSocials;
 /// on X; an answer over a cap waits in a queue ("queued") for up to about a
 /// day on Instagram and Facebook (an hour on X).
 /// The scopes are opt-in on the API key: <c>automations:read</c> for
-/// list / get / events, <c>automations:write</c> for create / update / delete
+/// list / get / events / results / event story, <c>automations:write</c> for create / update / delete
 /// (and for <see cref="PostCreateParams.CommentDmAutomation"/>).
 /// </summary>
 public sealed class AutomationsResource
@@ -70,10 +70,16 @@ public sealed class AutomationsResource
     /// Facebook) sends one more DM <c>delay_hours</c> (1 to 23, default 23)
     /// after the answer; on an Instagram comment with Follow first off the
     /// first DM becomes a tap step and the event is "waiting" until the tap
-    /// (see <see cref="AutomationCreateParams.Actions"/>). Requires the
+    /// (see <see cref="AutomationCreateParams.Actions"/>). Its <c>dm</c> can
+    /// carry a link <c>button</c> (<c>title</c> 1 to 20 characters, an
+    /// https:// <c>url</c> of up to 900; the DM text then holds 640
+    /// characters): taps are
+    /// counted through a short link on OmniSocials that forwards to the
+    /// address. Requires the
     /// <c>automations:write</c> scope (opt-in on the API key). Errors:
     /// <c>400 validation_error</c>, <c>400 follow_gate_instagram_only</c>,
     /// <c>400 follow_up_not_supported</c> (a follow-up switched on on X),
+    /// <c>400 dm_button_not_supported</c> (a DM link button on X),
     /// <c>400 post_not_instagram</c>,
     /// <c>400 post_not_facebook</c>, <c>400 post_required</c>,
     /// <c>404 post_not_found</c>, <c>404 instagram_media_not_found</c>,
@@ -98,7 +104,9 @@ public sealed class AutomationsResource
     /// <c>["follow_gate"] = null</c> turns it off; <c>follow_up</c> merges the
     /// same way (<c>tap</c> key by key, a dictionary <c>["button"] = null</c>
     /// removes the button, <c>enabled = false</c> turns it off and keeps the
-    /// texts); <c>["max_sends"] = null</c>
+    /// texts); a <c>dm</c> without <c>button</c> keeps the stored link button,
+    /// a new one replaces it and a dictionary <c>["button"] = null</c> removes
+    /// it; <c>["max_sends"] = null</c>
     /// removes that limit.
     /// <c>Status = "paused"</c> pauses and <c>"active"</c> resumes; another
     /// <c>PostId</c> / <c>InstagramMediaId</c> / <c>FacebookPostId</c> moves the
@@ -109,7 +117,8 @@ public sealed class AutomationsResource
     /// change. Requires the
     /// <c>automations:write</c> scope. <c>400 no_fields</c> when the body is
     /// empty; <c>400 follow_up_not_supported</c> for a follow-up switched on on
-    /// an X automation.
+    /// an X automation; <c>400 dm_button_not_supported</c> for a DM link button
+    /// on an X automation.
     /// </summary>
     public Task<JsonElement?> UpdateAsync(string id, AutomationUpdateParams parameters, CancellationToken cancellationToken = default)
         => _client.PatchAsync($"/automations/{Uri.EscapeDataString(id)}", parameters, cancellationToken);
@@ -123,13 +132,19 @@ public sealed class AutomationsResource
     /// per person it answered, skipped or failed on. Filter by
     /// <see cref="AutomationEventListParams.Outcome"/> ("sent", "skipped",
     /// "failed", "pending", "queued", "opted_out", "waiting": Follow first or
-    /// the tap step of a follow-up); <c>Limit</c> is 1 to 100 (default 25),
+    /// the tap step of a follow-up; "not_sent": "skipped" and "failed"
+    /// together, the people who got no DM) and by
+    /// <see cref="AutomationEventListParams.Filter"/> ("clicked": tapped the
+    /// DM's link button; "answered": wrote back within 7 days of the answer);
+    /// <c>Limit</c> is 1 to 100 (default 25),
     /// <c>Offset</c> skips. Requires the <c>automations:read</c> scope.
     /// <para>
     /// The response is not the plain list envelope:
     /// <c>{ "data": [...], "counts": { "sent": 12, "skipped": 3 }, "pagination": {...} }</c>,
     /// where <c>counts</c> is the number of events per outcome (an outcome with
-    /// no events is left out). Each event carries <c>kind</c> ("comment",
+    /// no events is left out), plus <c>clicked</c> and <c>answered</c> over all
+    /// events of the automation (they overlap the outcome counts, so do not add
+    /// them up). Each event carries <c>kind</c> ("comment",
     /// "dm", "story_reply"), <c>outcome</c>, <c>reason</c> /
     /// <c>reason_label</c> (X adds the skip reasons "dms_closed", "no_credits",
     /// "opted_out" and "automation_off"; Follow first adds "already_waiting";
@@ -153,7 +168,15 @@ public sealed class AutomationsResource
     /// hours minus 15 minutes) or "cannot_message" for a skip, the platform's
     /// error text or "interrupted" (a send that died midway, never sent again)
     /// for a failure; <c>reason_label</c> = the skip in plain words, or the
-    /// error text), <c>created_at</c> and <c>sent_at</c>.
+    /// error text; <c>clicked_at</c>, the first tap on the follow-up's link
+    /// button), <c>linked</c> (true when the answer carried a link button that
+    /// counts taps), <c>clicked_at</c> (the first tap on the DM's link button,
+    /// or null), <c>replied_at</c> (when the person wrote back within 7 days of
+    /// the answer, the first time only, or null), <c>match</c>
+    /// (<c>keyword</c> and <c>word</c> when the text matched the keyword in
+    /// another form, such as "link" written as "LINKS"; null when it matched
+    /// as written; <c>word</c> is null on a "dm" or "story_reply" event when
+    /// the key lacks <c>inbox:read</c>), <c>created_at</c> and <c>sent_at</c>.
     /// </para>
     /// </summary>
     public Task<JsonElement?> ListEventsAsync(string id, AutomationEventListParams? parameters = null, CancellationToken cancellationToken = default)
@@ -161,9 +184,80 @@ public sealed class AutomationsResource
         var queryParams = new List<KeyValuePair<string, string?>>
         {
             new("outcome", parameters?.Outcome),
+            new("filter", parameters?.Filter),
             new("limit", parameters?.Limit?.ToString(CultureInfo.InvariantCulture)),
             new("offset", parameters?.Offset?.ToString(CultureInfo.InvariantCulture)),
         };
         return _client.GetAsync($"/automations/{Uri.EscapeDataString(id)}/events", queryParams, cancellationToken);
     }
+
+    /// <summary>
+    /// <c>GET /automations/:id/results</c>: how the automation did over a
+    /// period, step by step. <see cref="AutomationResultsParams.Period"/> is
+    /// "7d", "30d" (default) or "all" (since the automation was made);
+    /// <see cref="AutomationResultsParams.TimeZone"/> is an IANA name (default
+    /// "UTC") in which the days of <c>series</c> are counted. Requires the
+    /// <c>automations:read</c> scope; <c>404 not_found</c> when the automation
+    /// is not in the key's workspace, <c>400 validation_error</c> for another
+    /// period.
+    /// <para>
+    /// Returns <c>{ "data": { period, from, to, unit, time_zone, steps,
+    /// comments, not_sent, series } }</c>: <c>steps</c> counts the events
+    /// made in the period (commented, got_dm, tapped, got_link, followed,
+    /// linked, clicked, follow_ups, follow_up_clicked, answered, variants,
+    /// public_replies); <c>comments</c> is the number of comments on the
+    /// automation's posts in the period (null without a comment trigger);
+    /// <c>not_sent</c> says why people got no DM (label, outcome, count, most
+    /// first); <c>series</c> has one count per step per day, or per week from
+    /// Monday when <c>unit</c> is "week" (period "all"), every day of the
+    /// period present: <c>sent</c>, <c>clicked</c> (first link taps),
+    /// <c>commented</c>, <c>answered</c>, <c>not_sent</c>, <c>tapped</c>,
+    /// <c>got_link</c> and <c>follow_ups</c>; <c>posts</c> lists the posts
+    /// that went live through OmniSocials on the automation's channel in the
+    /// period (<c>post_id</c>, <c>day</c>, <c>platform</c>, <c>kind</c>,
+    /// <c>title</c>, <c>thumbnail</c>; oldest first, at most 9, empty on X and
+    /// without a comment trigger). Read it typed with
+    /// <c>result?.GetProperty("data").Deserialize&lt;AutomationResults&gt;()</c>
+    /// or <c>result?.Deserialize&lt;AutomationResultsResponse&gt;()</c>.
+    /// </para>
+    /// </summary>
+    public Task<JsonElement?> ResultsAsync(string id, AutomationResultsParams? parameters = null, CancellationToken cancellationToken = default)
+    {
+        var queryParams = new List<KeyValuePair<string, string?>>
+        {
+            new("period", parameters?.Period),
+            new("time_zone", parameters?.TimeZone),
+        };
+        return _client.GetAsync($"/automations/{Uri.EscapeDataString(id)}/results", queryParams, cancellationToken);
+    }
+
+    /// <summary>
+    /// <c>GET /automations/:id/events/:event_id/story</c>: one person's whole
+    /// story with the automation, the dashboard's person panel. Take
+    /// <paramref name="eventId"/> from <see cref="ListEventsAsync"/> (its
+    /// <c>Filter</c> "clicked" or "answered" lists the people who tapped or
+    /// wrote back). Requires the <c>automations:read</c> scope.
+    /// <c>400 validation_error</c> when <paramref name="eventId"/> is not a
+    /// number, <c>404 not_found</c> when the automation is not in the key's
+    /// workspace or the event is not one of its events.
+    /// <para>
+    /// Returns <c>{ "data": { event_id, event, kind, said, post, dm, messages } }</c>:
+    /// <c>event</c> is the same object as one row of <see cref="ListEventsAsync"/>;
+    /// <c>kind</c> is "comment", "dm" or "story_reply"; <c>said</c> is what the
+    /// person wrote; <c>post</c> is the post the comment is on (<c>caption</c>,
+    /// <c>thumbnail</c>; null for a DM or story reply); <c>dm</c> is the
+    /// automation's current DM (<c>text</c>, <c>button</c> label);
+    /// <c>messages</c> is the DM conversation from the comment to 8 days later
+    /// (<c>id</c>, <c>direction</c> "incoming" or "outgoing", <c>text</c>,
+    /// <c>at</c>, <c>automation</c>). <c>messages</c>, and <c>said</c> on a
+    /// "dm" or "story_reply", are null unless the key has the
+    /// <c>inbox:read</c> scope. Read it typed with
+    /// <c>result?.Deserialize&lt;AutomationStoryResponse&gt;()</c>.
+    /// </para>
+    /// </summary>
+    public Task<JsonElement?> EventStoryAsync(string id, string eventId, CancellationToken cancellationToken = default)
+        => _client.GetAsync(
+            $"/automations/{Uri.EscapeDataString(id)}/events/{Uri.EscapeDataString(eventId)}/story",
+            null,
+            cancellationToken);
 }

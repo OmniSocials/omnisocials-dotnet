@@ -75,6 +75,13 @@ public sealed class PostsResource
     /// <c>target</c> and <c>crop_url</c>); <see cref="PostCreateParams.MediaFit"/>
     /// steers it per channel.
     ///
+    /// A top-level body field the endpoint does not read is no error, but the
+    /// <c>warnings</c> array then starts with an <c>ignored_fields</c> entry
+    /// whose <c>fields</c> lists them (e.g. <c>["platforms"]</c>, at most 20,
+    /// each cut to 64 characters); nothing under them was saved. Channel
+    /// options go at the top level (<c>"linkedin": { "first_comment": ... }</c>),
+    /// not under <c>platforms</c>.
+    ///
     /// <see cref="PostCreateParams.CommentDmAutomation"/> binds a comment-to-DM
     /// automation to the post (Instagram must be in the channels; needs the
     /// <c>automations:write</c> scope on the key). The response then carries
@@ -104,13 +111,18 @@ public sealed class PostsResource
     /// <see cref="CreateAsync"/>, the response can carry a top-level
     /// <c>warnings</c> array: <c>image_fit</c> entries when the update changes
     /// the images or <c>media_fit</c> (<see cref="PostUpdateParams.MediaFit"/>
-    /// alone re-decides the stored images; <c>keep</c> gives the original back).
+    /// alone re-decides the stored images; <c>keep</c> gives the original back),
+    /// and an <c>ignored_fields</c> entry first when the body has top-level
+    /// fields the update does not read (listed in <c>fields</c>).
     /// <see cref="PostUpdateParams.CommentDmAutomation"/> replaces the post's
     /// comment-to-DM automation and
     /// <see cref="PostUpdateParams.RemoveCommentDmAutomation"/> removes it
     /// (needs the <c>automations:write</c> scope); omit both to leave it.
     /// <see cref="PostUpdateParams.Discord"/> merges into the stored Discord
     /// options and <see cref="PostUpdateParams.RemoveDiscord"/> removes them all.
+    /// <see cref="PostUpdateParams.LinkUrl"/>, <c>LinkTitle</c>,
+    /// <c>LinkDescription</c> and <c>LinkThumbnailUrl</c> set or change the
+    /// link card as on create (an empty string removes the card or that field).
     ///
     /// 409 answers, where nothing is changed: <c>post_publishing</c> while the
     /// post is publishing (status <c>posting</c>) or a retry publishes one of

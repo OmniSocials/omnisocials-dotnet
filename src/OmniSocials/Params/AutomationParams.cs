@@ -23,15 +23,41 @@ public sealed class AutomationEventListParams
     /// free slot under the send cap and goes out as soon as there is room),
     /// "opted_out" (the person replied STOP on X) or "waiting" (Follow first:
     /// asked to follow, the link goes out after the follow; or the tap step of
-    /// a follow-up: the link goes out after the tap).
+    /// a follow-up: the link goes out after the tap), or "not_sent" ("skipped"
+    /// and "failed" together: the people who got no DM).
     /// </summary>
     public string? Outcome { get; set; }
+
+    /// <summary>
+    /// "clicked" (people who tapped the link button of the DM) or "answered"
+    /// (people who wrote back within 7 days of the answer). Combines with
+    /// <see cref="Outcome"/>, <see cref="Limit"/> and <see cref="Offset"/>;
+    /// another value is ignored.
+    /// </summary>
+    public string? Filter { get; set; }
 
     /// <summary>Events per page, 1 to 100 (default 25).</summary>
     public int? Limit { get; set; }
 
     /// <summary>Events to skip.</summary>
     public int? Offset { get; set; }
+}
+
+/// <summary>Query parameters for <c>GET /automations/:id/results</c>. Every property is optional.</summary>
+public sealed class AutomationResultsParams
+{
+    /// <summary>
+    /// "7d", "30d" (default) or "all" (since the automation was made, counted
+    /// per week). Another value is a <c>400 validation_error</c>.
+    /// </summary>
+    public string? Period { get; set; }
+
+    /// <summary>
+    /// An IANA time zone name such as "Europe/Amsterdam" (default "UTC"): the
+    /// days of <c>series</c> are counted in it. An unknown zone falls back to
+    /// UTC; the answer's <c>time_zone</c> says which one was used.
+    /// </summary>
+    public string? TimeZone { get; set; }
 }
 
 /// <summary>Body for <c>POST /automations</c>. Null properties are omitted.</summary>
@@ -86,14 +112,19 @@ public class AutomationCreateParams
     /// workspace publishes on the automation's channel) or "any" (every post);
     /// <c>keywords</c> up to 20 of 60 characters, required unless
     /// <c>match</c> is "any"; <c>match</c> "word" (default), "contains" or
-    /// "any".
+    /// "any". "word" is the keyword as a whole word, in the forms people
+    /// write it (capitals, accents, fancy letters, longer letter runs like
+    /// "guideee", a plural or common ending like "guides"), never part of
+    /// another word ("linkedin" does not match "link"), no typos. "contains"
+    /// finds the keyword anywhere in the text; "any" answers every comment or
+    /// message.
     /// </summary>
     [JsonPropertyName("trigger")]
     public Dictionary<string, object?>? Trigger { get; set; }
 
     /// <summary>
-    /// Required. <c>{ ["dm"] = new { text = "..." } }</c> (max 1000 characters)
-    /// plus an optional <c>["public_reply"] = new { enabled = true, variations = new[] { "..." } }</c>
+    /// Required. <c>{ ["dm"] = new { text = "..." } }</c> (max 1000 characters,
+    /// 640 with a <c>button</c>) plus an optional <c>["public_reply"] = new { enabled = true, variations = new[] { "..." } }</c>
     /// (comment kind only, up to 10 variations of 300 characters) and an
     /// optional <c>["follow_gate"] = new { enabled = true, first_message = new { text = "...", button = "..." }, not_following = new { text = "...", button = "..." } }</c>:
     /// Follow first, Instagram only. The link (the <c>dm</c> text) then goes
@@ -132,7 +163,33 @@ public class AutomationCreateParams
     /// <c>actions.follow_up</c> (<c>enabled</c>, <c>text</c>,
     /// <c>delay_hours</c>, <c>button</c> or null, <c>tap</c> filled in on
     /// Instagram and null on Facebook; the whole follow-up is null on X) and
-    /// <c>stats.follow_ups_sent</c> / <c>stats.follow_ups_skipped</c>.
+    /// <c>stats.follow_ups_sent</c> / <c>stats.follow_ups_skipped</c>. A tap
+    /// on the follow-up's button is counted the same way as the DM's link
+    /// button when its <c>url</c> starts with https:// (an http:// button
+    /// goes out as it is, not counted; <c>stats.follow_up_clicks</c>).
+    /// </para>
+    /// <para>
+    /// The DM can carry a link button (Instagram and Facebook):
+    /// <c>["dm"] = new { text = "...", button = new { title = "Get the guide", url = "https://..." } }</c>.
+    /// <c>title</c> holds 1 to 20 characters and <c>url</c> is an https://
+    /// address of up to 900 (an http:// address is a
+    /// <c>400 validation_error</c>; the response carries the parsed address,
+    /// so a space becomes %20); with a button the DM text holds 640
+    /// characters (else 1000). Instagram shows it as a button on every answer;
+    /// Facebook on a DM answer in Messenger, while a Facebook comment answer
+    /// (the private reply) carries the address on its own line under the text
+    /// instead, and that one is not counted. The button opens a short link on
+    /// OmniSocials that counts the tap and forwards to <c>url</c>; it works
+    /// for 60 days after the DM and while the organisation has a plan, and a
+    /// link checker never counts. A link written in the DM text itself is
+    /// never rewritten or counted. X has no
+    /// buttons in DMs: a button on an X automation is a
+    /// <c>400 dm_button_not_supported</c> (null is fine). The response carries
+    /// <c>actions.dm.button</c> (<c>title</c>, <c>url</c>, or null; always null
+    /// on X) and <c>stats.linked</c> (answers sent with a counted button),
+    /// <c>stats.clicked</c> (those buttons tapped, the first tap per answer),
+    /// <c>stats.follow_up_clicks</c> and <c>stats.answered</c> (people who
+    /// wrote back within 7 days of the answer).
     /// </para>
     /// </summary>
     [JsonPropertyName("actions")]
@@ -196,7 +253,11 @@ public class AutomationUpdateParams
     /// keeps the texts. To remove the button send
     /// <c>["follow_up"] = new Dictionary&lt;string, object?&gt; { ["button"] = null }</c>
     /// (a null property of an anonymous object is left out; a dictionary null
-    /// is sent).
+    /// is sent). The DM's link button works the same way: a <c>dm</c> without
+    /// <c>button</c> keeps the stored one, a new button replaces it (send
+    /// <c>title</c> and <c>url</c> together), and
+    /// <c>["dm"] = new Dictionary&lt;string, object?&gt; { ["button"] = null }</c>
+    /// removes it and keeps the text.
     /// </summary>
     [JsonPropertyName("actions")]
     public Dictionary<string, object?>? Actions { get; set; }

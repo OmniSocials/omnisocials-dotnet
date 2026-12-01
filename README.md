@@ -61,7 +61,7 @@ The API allows **100 requests per minute** per API key. When you exceed it, the 
 
 ## Return values
 
-Methods return `Task<JsonElement?>` with the parsed response body as-is: single items come back as `{ "data": {...} }`, lists as `{ "data": [...], "pagination": {...} }`, and some responses carry extra sibling keys (media uploads include `compatibility`, PDF uploads include `slides` and `media_ids`, post creates targeting X with a URL in the text include `warnings`). Endpoints that respond `204 No Content` (deletes) resolve to `null`.
+Methods return `Task<JsonElement?>` with the parsed response body as-is: single items come back as `{ "data": {...} }`, lists as `{ "data": [...], "pagination": {...} }`, and some responses carry extra sibling keys (media uploads include `compatibility`, PDF uploads include `slides` and `media_ids`, post create and update answers can include `warnings`: `x_url_post_credits`, `image_fit` and `ignored_fields`). Endpoints that respond `204 No Content` (deletes) resolve to `null`.
 
 ```csharp
 var response = await client.Posts.ListAsync();
@@ -122,7 +122,7 @@ await client.Posts.UpdateAsync(proposal.GetProperty("id").GetString()!, new Post
 
 ### Comment-to-DM automations
 
-Answer a keyword in an Instagram comment with a DM, once per person, with an optional public reply under the comment. Set `CommentDmAutomation` on `CreateAsync` (Instagram must be in `Channels`) and the automation is bound to that post; it starts listening once the post is live. Needs the opt-in `automations:write` scope on the key. `client.Automations` manages the automations themselves (`ListAsync`, `GetAsync`, `CreateAsync`, `UpdateAsync`, `DeleteAsync`) and reads their activity (`ListEventsAsync`, `automations:read`). On `UpdateAsync`, `CommentDmAutomation` replaces the post's automation and `RemoveCommentDmAutomation = true` removes it (it sends the explicit `null` the null-omitting serializer would otherwise drop). Instagram rules: one private reply per comment, within 7 days; OmniSocials caps sends at 700 DMs an hour per account, and an answer over the cap waits in a queue for up to a day.
+Answer a keyword in an Instagram comment with a DM, once per person, with an optional public reply under the comment. Set `CommentDmAutomation` on `CreateAsync` (Instagram must be in `Channels`) and the automation is bound to that post; it starts listening once the post is live. Needs the opt-in `automations:write` scope on the key. `client.Automations` manages the automations themselves (`ListAsync`, `GetAsync`, `CreateAsync`, `UpdateAsync`, `DeleteAsync`) and reads their activity, results and one person's story (`ListEventsAsync`, `ResultsAsync`, `EventStoryAsync`, `automations:read`). On `UpdateAsync`, `CommentDmAutomation` replaces the post's automation and `RemoveCommentDmAutomation = true` removes it (it sends the explicit `null` the null-omitting serializer would otherwise drop). Instagram rules: one private reply per comment, within 7 days; OmniSocials caps sends at 700 DMs an hour per account, and an answer over the cap waits in a queue for up to a day.
 
 ```csharp
 var post = (await client.Posts.CreateAsync(new PostCreateParams
@@ -191,6 +191,50 @@ await client.Automations.UpdateAsync(automationId, new AutomationUpdateParams
     },
 });
 ```
+
+The DM itself can carry a link button (`button` in `["dm"]`, Instagram and Facebook): `title` 1 to 20 characters, `url` an https:// address of up to 900 characters (an http:// address is a `400 validation_error`; the answer carries the parsed address, so a space becomes `%20`). With a button the DM text holds 640 characters (else 1000). Instagram shows the button on every answer; Facebook on a DM answer in Messenger, while a Facebook comment answer carries the address on its own line under the text instead (that one is not counted). The button opens a short link on OmniSocials that counts the tap and forwards to your address (for 60 days after the DM and while your organisation has a plan; a link checker never counts), so `stats.linked` and `stats.clicked` say how many answers had a button and how many were tapped (the follow-up's button is counted the same way when its address starts with https://, in `stats.follow_up_clicks`); a link written in the DM text itself is never rewritten or counted. `stats.answered` counts the people who wrote back within 7 days. On update a `dm` without `button` keeps the stored one, and `["dm"] = new Dictionary<string, object?> { ["button"] = null }` removes it and keeps the text. X has no buttons in DMs: a button there is a `400 dm_button_not_supported`.
+
+```csharp
+await client.Automations.CreateAsync(new AutomationCreateParams
+{
+    PostId = "9123",
+    Trigger = new() { ["keywords"] = new[] { "guide" } },
+    Actions = new Dictionary<string, object?>
+    {
+        ["dm"] = new
+        {
+            text = "Here is the guide 👇",
+            button = new { title = "Get the guide", url = "https://example.com/guide" },
+        },
+    },
+});
+```
+
+`ResultsAsync` shows how an automation did over the last 7 or 30 days (`Period = "7d"`, `"30d"`, the default, or `"all"`): the people at each step (`steps`: commented, got the DM, tapped, got the link, clicked the link, wrote back, and more), why people got no DM (`not_sent`), one count per step per day (`series`: sent, clicked, commented, answered, not_sent, tapped, got_link, follow_ups; counted in `TimeZone`; per week from Monday for `"all"`) and the posts that went live in the period (`posts`, at most 9, oldest first). `AutomationResults` is an optional typed model for it. `ListEventsAsync` takes `Filter = "clicked"` (tapped the link button) or `"answered"` (wrote back), and `Outcome = "not_sent"` (skipped and failed together); its `counts` carry `clicked` and `answered` too; each event has `linked`, `clicked_at`, `replied_at` and `match` (the keyword and the form it was written in, such as "link" as "LINKS", or null).
+
+```csharp
+var results = (await client.Automations.ResultsAsync(automationId, new AutomationResultsParams
+{
+    Period = "7d",
+    TimeZone = "Europe/Amsterdam",
+}))!.Value.GetProperty("data").Deserialize<AutomationResults>()!;
+Console.WriteLine($"{results.Steps.GotDm} got the DM, {results.Steps.Clicked} tapped the link");
+foreach (var day in results.Series) Console.WriteLine($"{day.Day}: {day.Sent} sent, {day.Clicked} clicked");
+
+var clicked = await client.Automations.ListEventsAsync(automationId, new AutomationEventListParams { Filter = "clicked" });
+```
+
+`EventStoryAsync` reads one person's whole story: the event, what they wrote (`said`), the post they commented on, the automation's DM and the DM conversation from the comment to 8 days later (`messages`). `messages`, and `said` on a DM or story reply, are null unless the key has `inbox:read`.
+
+```csharp
+var eventId = clicked!.Value.GetProperty("data")[0].GetProperty("id").GetString()!;
+var story = (await client.Automations.EventStoryAsync(automationId, eventId))!.Value
+    .GetProperty("data").Deserialize<AutomationStory>()!;
+Console.WriteLine($"{story.Kind}: {story.Said}");
+foreach (var m in story.Messages ?? new()) Console.WriteLine($"{m.At} {m.Direction}: {m.Text}");
+```
+
+Keywords with `match` `"word"` (the default) also catch the forms people write: capitals, accents and fancy letters, longer letter runs ("guideee"), a plural or common ending ("guides"). A keyword never matches inside another word ("linkedin" does not match "link"), and typos do not match.
 
 A Facebook Page works the same way, and the DM lands in Messenger: set `Platform = "facebook"` on `AutomationCreateParams`, or `FacebookPostId` for a Page post published outside OmniSocials. On a post, `["platforms"] = new[] { "instagram", "facebook" }` in `CommentDmAutomation` makes one automation per channel with the same keywords and DM. Facebook has no story replies.
 
